@@ -62,14 +62,62 @@ public:
                         { return orientation(QPointF(x,y), rslope_angle, rslope_aspect); }
     /// topographic position index
     /// TPI measures the difference between elevation at the central point
-    ///  and the average elevation (z) around it within a predetermined radius (radius in m)
+    ///  and the average elevation around it within a predetermined radius (radius in m)
     float topographicPositionIndex(const QPointF &point, float radius) const;
+    
+    struct NeighborhoodStats {
+      double mean = 0.;
+      double sd = 0.;
+      int n = 0;
+    };
+    
+    enum TerrainVariable {
+      Elevation,
+      Slope,
+      Northness,
+      Eastness
+    };
+    
+    NeighborhoodStats neighborhoodStats(
+        const QPointF &point,
+        float radius,
+        TerrainVariable variable) const;
+    
+    // -----------------------------------
+    // HPI
+    // -----------------------------------
+    
+    bool loadHPI(const QString &fileName);
+    
+    float hpi(const QPointF &point) const;
+    
+    NeighborhoodStats hpiStats(
+        const QPointF &point,
+        float radius) const;
+    
+    const FloatGrid *hpiGrid() const {
+      return &mHPIGrid;
+    }
+    
+    // Convenience accessors.
+    double elevationMean(const QPointF &p, float radius) const;
+    double elevationSD(const QPointF &p, float radius) const;
+    
+    double slopeMean(const QPointF &p, float radius) const;
+    double slopeSD(const QPointF &p, float radius) const;
+    
+    double northness(const QPointF &p, float radius) const;
+    double northnessSD(const QPointF &p, float radius) const;
+    
+    double eastness(const QPointF &p, float radius) const;
+    double eastnessSD(const QPointF &p, float radius) const;
 
 
 private:
     mutable FloatGrid aspect_grid;
     mutable FloatGrid slope_grid;
     mutable FloatGrid view_grid;
+    FloatGrid mHPIGrid;
 };
 
 #endif // DEM_H

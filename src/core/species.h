@@ -129,6 +129,7 @@ public:
     double volumeFactor() const { return mVolumeFactor; } ///< factor for volume calculation: V = factor * D^2*H (incorporates density and the form of the bole)
     double density() const { return mWoodDensity; } ///< density of stem wood [kg/m3]
     double specificLeafArea() const { return mSpecificLeafArea; }
+    double formFactor() const { return mFormFactor; }
     // mortality
     double deathProb_intrinsic() const { return mDeathProb_intrinsic; }
     inline double deathProb_stress(const double &stress_index) const;

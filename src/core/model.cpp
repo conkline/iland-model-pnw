@@ -53,6 +53,7 @@
 #include "dem.h"
 #include "grasscover.h"
 #include "svdstate.h"
+#include "spatialanalysis.h"
 
 #include "outputmanager.h"
 
@@ -156,6 +157,7 @@ void Model::initialize()
    GlobalSettings::instance()->setCurrentYear(0);
    mGrid = nullptr;
    mHeightGrid = nullptr;
+   mPNWCrownGrid = nullptr;
    mManagement = nullptr;
    mABEManagement = nullptr;
    mBiteEngine = nullptr;
@@ -407,6 +409,17 @@ void Model::setupSpace()
             GlobalSettings::instance()->controller()->addGrid(mDEM->slopeGrid(), "DEM - slope", GridViewRainbow, 0, 3);
             GlobalSettings::instance()->controller()->addGrid(mDEM->aspectGrid(), "DEM - aspect", GridViewRainbow, 0, 360);
             GlobalSettings::instance()->controller()->addGrid(mDEM->viewGrid(), "DEM - view", GridViewGray, 0, 1);
+            
+            if (settings().microclimateEnabled && settings().microclimatePNW) {
+              
+              const QString hpiFile = settings().microclimateHPIFile;
+              
+              if (hpiFile.isEmpty())
+                throw IException("PNW microclimate requires an HPI raster.");
+              
+              mDEM->loadHPI(
+                  GlobalSettings::instance()->path(hpiFile, "gis"));
+            }
 
         }
 
@@ -473,6 +486,11 @@ void Model::clear()
     // clear ressource units
     qDeleteAll(mRU); // delete ressource units (and trees)
     mRU.clear();
+    
+    if (mPNWCrownGrid)
+      delete mPNWCrownGrid;
+    
+    mPNWCrownGrid = nullptr;
 
     qDeleteAll(mSpeciesSets); // delete species sets
     mSpeciesSets.clear();
@@ -861,10 +879,76 @@ void Model::runYear()
         foreach(Climate *c, mClimates)
             c->nextYear();
     }
+    // make crown cover grid
+    if (settings().microclimateEnabled && settings().microclimatePNW) {
+      calculatePNWCrownCover();
+    }
+    
     // run microclimate
     if (Model::settings().microclimateEnabled) {
         DebugTimer t("Microclimate");
         executePerResourceUnit(nc_microclimate, false /* true to force single threaded execution */);
+    }
+    
+    // Temporary PNW microclimate predictor export.
+    // Run once, after all RUs have updated their predictors.
+    //if (settings().microclimateEnabled &&
+    //    settings().microclimatePNW &&
+    //    GlobalSettings::instance()->currentYear() == 1) {
+    if (settings().microclimateEnabled &&
+        settings().microclimatePNW &&
+        GlobalSettings::instance()->currentYear() == 1) {
+      
+      const QString fileName =
+        GlobalSettings::instance()->path(
+            "pnw_microclimate_predictors_year8.csv", "output");
+      
+      QFile file(fileName);
+      
+      if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        throw IException(
+            "Cannot open PNW predictor export: " + fileName);
+      }
+      
+      QTextStream out(&file);
+      
+      out.setRealNumberPrecision(12);
+      
+      out << "ru_id,cell_index,x,y,month,"
+      "lai_10,lai_100,"
+      "live_biomass_10,live_biomass_100,"
+      "live_ba_10,live_density_100,"
+      "snag_biomass_100,snag_prop_100,"
+      "ht_max_10,ht_max_100,ht_mean_100,ht_sd_100,"
+      "shade_sd_10,shade_mean_100,"
+      "form_mean_10,form_sd_100,"
+      "decid_prop_100,"
+      "canopy_cover_10,canopy_cover_100,"
+      "elevation_mean_10,elevation_mean_100,"
+      "elevation_mean_250,elevation_sd_500,"
+      "slope_mean_100,slope_mean_250,"
+      "slope_sd_100,slope_sd_250,"
+      "northness_mean_10,northness_mean_100,northness_mean_250"
+      "northness_sd_100,northness_sd_250,"
+      "eastness_mean_100,eastness_mean_500,eastness_mean_10"
+      "eastness_sd_500,"
+      "tpi_100,tpi_250,tpi_500,"
+      "hpi_mean_100,hpi_mean_250,"
+      "hpi_mean_500,hpi_sd_10,hpi_sd_250,"
+      "rad,vpd,trange,tmin\n";
+      
+      // June (zero-based month index = 5).
+      const int month = 0;
+      
+      for (ResourceUnit *ru : mRU) {
+        if (ru->microClimate()) {
+          ru->microClimate()->exportPredictorsPNW(out, month);
+        }
+      }
+      
+      file.close();
+      
+      qDebug() << "PNW predictor export written to:" << fileName;
     }
 
     WaterCycle::resetPsiMin();
@@ -1345,5 +1429,17 @@ void Model::cleanTreeLists(bool recalculate_stats)
             ru->recreateStandStatistics(recalculate_stats);
         }
     }
+}
+
+void Model::calculatePNWCrownCover()
+{
+  if (!mPNWCrownGrid) {
+    mPNWCrownGrid = new FloatGrid(
+      grid()->metricRect(),
+      grid()->cellsize()
+    );
+  }
+  
+  SpatialAnalysis::runCrownProjection2m(mPNWCrownGrid);
 }
 

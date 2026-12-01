@@ -40,6 +40,8 @@ public:
     // climate
     double temperatureTau; ///< "tau"-value for delayed temperature calculation acc. to Maekela 2008
     bool microclimateEnabled; ///< if true, iLand calculates microclimate variables at 10m resolution
+    bool microclimatePNW; ///< selection between original and PNW formulas
+    QString microclimateHPIFile;
     // water
     double airDensity; // density of air [kg / m3]
     double laiThresholdForClosedStands; // for calculation of max-canopy-conductance

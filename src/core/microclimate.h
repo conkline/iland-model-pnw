@@ -5,6 +5,7 @@
 #include "grid.h"
 
 class ResourceUnit; // forward
+class QTextStream;
 
 // data structure for a single cell with 10m size
 // the MicroclimateCell stores vegetation information
@@ -42,7 +43,6 @@ public:
     double topographicPositionIndex() const { return static_cast<double>(mTPI) / 10.; }
     void setTopographicPositionIndex(double value)  { mTPI = static_cast<short int>(value * 10); }
 
-
     /// minimum microclimate buffering
     /// for a given resource unit and month (0..1)
     double minimumMicroclimateBuffering(const ResourceUnit *ru, int month) const;
@@ -64,6 +64,96 @@ private:
     //short unsigned int mSlope;
 };
 
+enum class PNWSeason {
+    PNWSpring = 0,
+    PNWSummer = 1,
+    PNWFall = 2,
+    PNWWinter = 3
+};
+
+struct PNWMicroclimateCell {
+  
+  // NOTE - some of these cannot default to zero
+  // without out-of-sample prediction consequences
+  // this refers to "index" predictors i.e.
+  // form factor and shade tolerance
+  // for these predictors, we default to the median value from the HJA
+  // training set. this introduces its own biases but at least keeps predictions
+  // in-sample.
+  
+  // 10m vegetation predictors
+  double lai_10 = 0.;
+  double canopy_cover_10 = 0.;
+  double live_biomass_10 = 0.;
+  double live_ba_10 = 0.;
+  double ht_max_10 = 0.;
+  double form_mean_10 = 0.536;
+  double shade_mean_10 = 3.367; 
+  double shade_sd_10 = 0.917;
+  double live_density_10 = 0.;
+  double decid_prop_10 = 0.;
+  
+  // 100m vegetation predictors
+  double lai_100 = 0.;
+  double canopy_cover_100 = 0.;
+  double live_biomass_100 = 0.;
+  double live_density_100 = 0.;
+  double live_ba_100 = 0.;
+  double snag_biomass_100 = 0.;
+  double snag_prop_100 = 0.;
+  double decid_prop_100 = 0.;
+  double ht_max_100 = 0.;
+  double ht_mean_100 = 0.;
+  double ht_sd_100 = 0.;
+  double shade_mean_100 = 3.36;
+  double form_sd_100 = 0.0431;
+  
+  // Topographic predictors
+  double hpi_mean_100 = 0.44;
+  double hpi_mean_250 = 0.45;
+  double hpi_mean_500 = 0.47;
+  
+  double hpi_sd_10 = 0.016;
+  double hpi_sd_250 = 0.;
+  double hpi_sd_500 = 0.;
+  
+  double elevation_mean_10 = 0.;
+  double elevation_mean_100 = 0.;
+  double elevation_mean_500 = 0.;
+  double elevation_mean_250 = 0.;
+  double elevation_sd_500 = 0.;
+  
+  double slope_mean_100 = 0.;
+  double slope_mean_250 = 0.;
+  double slope_sd_100 = 0.;
+  double slope_sd_250 = 0.;
+  
+  double northness_mean_10 = 0.;
+  double northness_mean_100 = 0.;
+  double northness_mean_250 = 0.;
+  double northness_sd_100 = 0.;
+  double northness_sd_250 = 0.;
+  double northness_sd_500 = 0.;
+  
+  double eastness_mean_10 = 0.;
+  double eastness_mean_100 = 0.;
+  double eastness_mean_500 = 0.;
+  double eastness_sd_500 = 0.;
+  
+  double tpi_100 = 0.;
+  double tpi_250 = 0.;
+  double tpi_500 = 0.;
+  
+  bool valid = true;
+};
+
+struct PNWMonthlyClimate {
+  double rad = 0.;
+  double vpd = 0.;
+  double trange = 0.;
+  double tmin = 0.;
+};
+
 class Microclimate
 {
 public:
@@ -72,6 +162,13 @@ public:
 
     /// analyze vegetation on resource unit and calculate indices
     void calculateVegetation();
+    void calculateVegetationBase();
+    void calculateRUMeanValuesBase();
+    
+    // PNW seasonal implementation
+    void calculateVegetationPNW();
+    void calculateRUMeanValuesPNW();
+    void exportPredictorsPNW(QTextStream &out, int month) const;
 
     // get resource unit aggregates
 
@@ -87,13 +184,23 @@ public:
 
     /// mean buffering per RU for month [0..11]
     double meanMicroclimateBufferingRU(int month) const;
+    
+    double maximumMicroclimateBufferingPNW(
+        const PNWMicroclimateCell &c,
+        PNWSeason season,
+        int month) const;
+    
+    double minimumMicroclimateBufferingPNW(
+        const PNWMicroclimateCell &c,
+        PNWSeason season,
+        int month) const;
 
 
     MicroclimateCell &cell(int index) { Q_ASSERT(index>=0 && index < 100); return mCells[index]; }
     const MicroclimateCell &constCell(int index) const { Q_ASSERT(index>=0 && index < 100); return mCells[index]; }
     /// get the cell located at a given metric location
     int cellIndex(const QPointF &coord);
-    QPointF cellCoord(int index);
+    QPointF cellCoord(int index) const;
 
     // settings struct
     struct MicroClimateSettings {
@@ -102,6 +209,12 @@ public:
         bool establishment_effect;
     };
     const MicroClimateSettings &settings() const { return mSettings; }
+    
+    double cellMicroclimateBuffering(
+        int index,
+        int month,
+        bool maximum) const;
+    
 private:
     void calculateFixedFactors();
     void calculateRUMeanValues();
@@ -111,6 +224,17 @@ private:
     bool mIsSetup;
 
     static MicroClimateSettings mSettings;
+    
+    PNWMicroclimateCell *mPNWCells = nullptr;
+    
+    PNWMonthlyClimate mPNWClimate[12];
+    
+    void calculateCrownCoverPNW();
+    void calculateSnagsPNW(double live_biomass_kg);
+    //void calculateVegetationPNW();
+    void calculateFixedFactorsPNW();
+    void calculateMonthlyClimatePNW();
+    //void calculateRUMeanValuesPNW();
 };
 
 

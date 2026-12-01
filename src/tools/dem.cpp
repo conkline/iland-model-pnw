@@ -24,6 +24,8 @@
 #include "model.h"
 
 #include "gisgrid.h"
+#include <algorithm>
+#include <cmath>
 
 // from here: http://www.scratchapixel.com/lessons/3d-advanced-lessons/interpolation/bilinear-interpolation/
 template<typename T>
@@ -67,6 +69,7 @@ bool DEM::loadFromFile(const QString &fileName)
     aspect_grid.clear();
     slope_grid.clear();
     view_grid.clear();
+    mHPIGrid.clear();
 
     setup(h_grid->metricRect(),h_grid->cellsize());
 
@@ -115,6 +118,82 @@ bool DEM::loadFromFile(const QString &fileName)
     }
     qDebug() << "Loaded DEM from " << fileName;
     return true;
+}
+
+bool DEM::loadHPI(const QString &fileName)
+{
+  if (isEmpty())
+    throw IException(
+        "DEM::loadHPI: DEM must be initialized first.");
+  
+  GisGrid gis_grid;
+  
+  if (!gis_grid.loadFromFile(fileName)) {
+    throw IException(
+        QString("Unable to load HPI file %1")
+    .arg(fileName));
+  }
+  
+  // Create a 10m grid with exactly the same
+  // extent and resolution as the DEM.
+  mHPIGrid.clear();
+  mHPIGrid.setup(metricRect(), cellsize());
+  
+  // -1 indicates missing HPI.
+  mHPIGrid.initialize(-1.f);
+  
+  int validCells = 0;
+  
+  for (int i=0; i<mHPIGrid.count(); ++i) {
+    
+    QPointF p =
+      mHPIGrid.cellCenterPoint(
+        mHPIGrid.indexOf(i));
+    
+    // Ignore cells outside the valid DEM.
+    if (constValueAt(p) < 0.)
+      continue;
+    
+    // GisGrid::value() converts model coordinates
+    // to the source raster's GIS coordinates.
+    //
+    // This is nearest-neighbor sampling:
+    // no bilinear interpolation is performed.
+    double value = gis_grid.value(p);
+    
+    // HPI must be between 0 and 1.
+    // Negative values indicate missing data.
+    if (!std::isfinite(value) ||
+        value < 0. || value > 1.) {
+      continue;
+    }
+    
+    mHPIGrid.valueAtIndex(i) =
+      static_cast<float>(value);
+    
+    ++validCells;
+  }
+  
+  if (validCells == 0) {
+    throw IException(
+        QString("DEM::loadHPI: no valid HPI cells "
+                  "were found in %1")
+    .arg(fileName));
+  }
+  
+  qDebug() << "Loaded HPI from" << fileName
+           << "valid 10m cells:" << validCells;
+  
+  return true;
+}
+
+float DEM::hpi(const QPointF &point) const
+{
+  if (mHPIGrid.isEmpty())
+    throw IException(
+        "DEM::hpi: HPI grid has not been loaded.");
+  
+  return mHPIGrid.constValueAt(point);
 }
 
 /// calculate slope and aspect at a given point.
@@ -178,6 +257,271 @@ float DEM::topographicPositionIndex(const QPointF &point, float radius) const
     if (n>0)
         return point_elevation - (avg_elevation / static_cast<double>(n));
     return 0.f;
+}
+
+DEM::NeighborhoodStats DEM::hpiStats(
+    const QPointF &point,
+    float radius) const
+{
+  if (mHPIGrid.isEmpty())
+    throw IException(
+        "DEM::hpiStats: HPI grid has not been loaded.");
+  
+  if (radius < 0.)
+    throw IException(
+        "DEM::hpiStats: radius must be nonnegative.");
+  
+  NeighborhoodStats result;
+  
+  QPoint center = mHPIGrid.indexAt(point);
+  
+  if (center.x() < 0 || center.x() >= mHPIGrid.sizeX() ||
+      center.y() < 0 || center.y() >= mHPIGrid.sizeY()) {
+    return result;
+  }
+  
+  // Convert radius in meters to grid cells.
+  const double radiusPixels =
+    radius / mHPIGrid.cellsize();
+  
+  const int searchRadius =
+    static_cast<int>(std::ceil(radiusPixels));
+  
+  const double radiusSquared =
+    radiusPixels * radiusPixels;
+  
+  const int xmin =
+    std::max(0, center.x() - searchRadius);
+  
+  const int xmax =
+    std::min(mHPIGrid.sizeX() - 1,
+             center.x() + searchRadius);
+  
+  const int ymin =
+    std::max(0, center.y() - searchRadius);
+  
+  const int ymax =
+    std::min(mHPIGrid.sizeY() - 1,
+             center.y() + searchRadius);
+  
+  double sum = 0.;
+  double sumSquared = 0.;
+  
+  for (int iy=ymin; iy<=ymax; ++iy) {
+    for (int ix=xmin; ix<=xmax; ++ix) {
+      
+      const double dx = ix - center.x();
+      const double dy = iy - center.y();
+      
+      if (dx*dx + dy*dy > radiusSquared)
+        continue;
+      
+      const double value =
+        mHPIGrid(ix, iy);
+      
+      // Exclude missing HPI cells.
+      if (!std::isfinite(value) ||
+          value < 0. || value > 1.)
+        continue;
+      
+      sum += value;
+      sumSquared += value * value;
+      
+      ++result.n;
+    }
+  }
+  
+  if (result.n > 0) {
+    
+    result.mean = sum / result.n;
+    
+    // Sample standard deviation,
+    // matching R's sd() convention.
+    if (result.n > 1) {
+      
+      const double variance =
+        (sumSquared -
+        sum * sum / result.n)
+      / (result.n - 1);
+      
+      result.sd =
+      std::sqrt(std::max(0., variance));
+    }
+  }
+  
+  return result;
+}
+
+DEM::NeighborhoodStats DEM::neighborhoodStats(
+    const QPointF &point,
+    float radius,
+    TerrainVariable variable) const
+{
+  NeighborhoodStats result;
+  
+  if (radius < 0.)
+    throw IException("DEM::neighborhoodStats: negative radius.");
+  
+  // Ensure slope and aspect grids have been calculated.
+  const FloatGrid *aspect = nullptr;
+  const FloatGrid *slope = nullptr;
+  
+  if (variable == Northness || variable == Eastness)
+    aspect = aspectGrid();
+  
+  if (variable == Slope)
+    slope = slopeGrid();
+  
+  // Convert metric coordinates to DEM grid indices.
+  QPoint center = indexAt(point);
+  
+  if (center.x() < 0 || center.x() >= sizeX() ||
+      center.y() < 0 || center.y() >= sizeY()) {
+    return result;
+  }
+  
+  // Convert neighborhood radius from meters to pixels.
+  const double radiusPixels = radius / cellsize();
+  
+  const int searchRadius =
+    static_cast<int>(std::ceil(radiusPixels));
+  
+  const double radiusSquared =
+    radiusPixels * radiusPixels;
+  
+  const int xmin = std::max(0, center.x() - searchRadius);
+  const int xmax = std::min(sizeX() - 1,
+                            center.x() + searchRadius);
+  
+  const int ymin = std::max(0, center.y() - searchRadius);
+  const int ymax = std::min(sizeY() - 1,
+                            center.y() + searchRadius);
+  
+  double sum = 0.;
+  double sumSquared = 0.;
+  
+  for (int iy = ymin; iy <= ymax; ++iy) {
+    for (int ix = xmin; ix <= xmax; ++ix) {
+      
+      const double dx = ix - center.x();
+      const double dy = iy - center.y();
+      
+      const double distanceSquared =
+        dx * dx + dy * dy;
+      
+      // Circular neighborhood.
+      if (distanceSquared > radiusSquared)
+        continue;
+      
+      // Exclude invalid DEM cells.
+      const double z = (*this)(ix, iy);
+      
+      if (!std::isfinite(z) || z < 0.)
+        continue;
+      
+      double value = 0.;
+      
+      switch (variable) {
+      
+      case Elevation:
+        value = z;
+        break;
+        
+      case Slope:
+      {
+        // iLand stores slope as rise/run.
+        // Convert to degrees.
+        const double rawSlope = (*slope)(ix, iy);
+        
+        value = std::atan(rawSlope)
+          * 180. / M_PI;
+        break;
+      }
+        
+      case Northness:
+      {
+        const double aspectRadians =
+          (*aspect)(ix, iy) * M_PI / 180.;
+        
+        value = std::cos(aspectRadians);
+        break;
+      }
+        
+      case Eastness:
+      {
+        const double aspectRadians =
+          (*aspect)(ix, iy) * M_PI / 180.;
+        
+        value = std::sin(aspectRadians);
+        break;
+      }
+      }
+      
+      if (!std::isfinite(value))
+        continue;
+      
+      sum += value;
+      sumSquared += value * value;
+      
+      ++result.n;
+    }
+  }
+  
+  if (result.n > 0) {
+    
+    result.mean = sum / result.n;
+    
+    if (result.n > 1) {
+      const double variance =
+        (sumSquared - sum * sum / result.n)
+      / (result.n - 1);
+      
+      result.sd =
+      std::sqrt(std::max(0., variance));
+    }
+  }
+  
+  return result;
+}
+  
+double DEM::elevationMean(const QPointF &p, float radius) const
+{
+  return neighborhoodStats(p, radius, Elevation).mean;
+}
+
+double DEM::elevationSD(const QPointF &p, float radius) const
+{
+  return neighborhoodStats(p, radius, Elevation).sd;
+}
+
+double DEM::slopeMean(const QPointF &p, float radius) const
+{
+  return neighborhoodStats(p, radius, Slope).mean;
+}
+
+double DEM::slopeSD(const QPointF &p, float radius) const
+{
+  return neighborhoodStats(p, radius, Slope).sd;
+}
+
+double DEM::northness(const QPointF &p, float radius) const
+{
+  return neighborhoodStats(p, radius, Northness).mean;
+}
+
+double DEM::northnessSD(const QPointF &p, float radius) const
+{
+  return neighborhoodStats(p, radius, Northness).sd;
+}
+
+double DEM::eastness(const QPointF &p, float radius) const
+{
+  return neighborhoodStats(p, radius, Eastness).mean;
+}
+
+double DEM::eastnessSD(const QPointF &p, float radius) const
+{
+  return neighborhoodStats(p, radius, Eastness).sd;
 }
 
 void DEM::createSlopeGrid() const

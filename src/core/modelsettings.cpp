@@ -46,6 +46,8 @@ void ModelSettings::loadModelSettings()
     useDynamicAvailableNitrogen = GlobalSettings::instance()->settings().valueBool("model.settings.soil.useDynamicAvailableNitrogen", false);
     torusMode = GlobalSettings::instance()->settings().paramValueBool("torus", false);
     microclimateEnabled = GlobalSettings::instance()->settings().valueBool("model.climate.microclimate.enabled", false);
+    microclimatePNW = GlobalSettings::instance()->settings().valueBool("model.climate.microclimate.pnw", false);
+    microclimateHPIFile = GlobalSettings::instance()->settings().value("model.climate.microclimate.hpiFile", "");
 }
 
 void ModelSettings::print()

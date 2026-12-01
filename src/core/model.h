@@ -128,7 +128,10 @@ public:
     /// get the value of the (10m) Height grid at the position index ix and iy (of the LIF grid)
     const HeightGridValue heightGridValue(const int ix, const int iy) const { return  mHeightGrid->constValueAtIndex(ix/cPxPerHeight, iy/cPxPerHeight); }
     const HeightGridValue &heightGridValue(const float *lif_ptr) const { QPoint p = mGrid->indexOf(lif_ptr); return mHeightGrid->constValueAtIndex(p.x()/cPxPerHeight, p.y()/cPxPerHeight); }
-
+    // get 2m crown cover grid
+    FloatGrid *pnwCrownGrid() const { return mPNWCrownGrid; }
+    void calculatePNWCrownCover();
+    
     // setup/maintenance
     void clear(); ///< free ressources
     void loadProject(); ///< setup and load a project
@@ -191,6 +194,7 @@ private:
     Environment *mEnvironment; ///< definition of paramter values on resource unit level (modify the settings tree)
     TimeEvents *mTimeEvents; ///< sub module to handle predefined events in time (modifies the settings tree in time)
     MapGrid *mStandGrid; ///< map of the stand map (10m resolution)
+    FloatGrid *mPNWCrownGrid; //2m crown cover grid
     // Digital elevation model
     DEM *mDEM; ///< digital elevation model
     GrassCover *mGrassCover; ///< cover of the ground with grass / herbs
