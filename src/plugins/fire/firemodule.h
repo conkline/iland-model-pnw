@@ -41,6 +41,7 @@ class FireRUData
 public:
     FireRUData(): mKBDIref(0.), mRefMgmt(0.), mRefAnnualPrecipitation(0.), mKBDI(0.), mValid(false), mRU(nullptr) { fireRUStats.clear(); fireRUStats.n_cum_fire=0; fireRUStats.year_last_fire=0; }
     void setup(const ResourceUnit *ru);
+    void updateParams(const ResourceUnit *ru);    
     bool valid() const { return mValid; } ///< returns false if the cell is not a valid resource unit (outside of project area)
     bool allowIgnition() const { return mRefMgmt>0.; }
     void reset() { mKBDI = 0.; }
@@ -146,6 +147,11 @@ public:
     /// this should be called when the main model is already created.
     void setup(); ///< general setup
     void setup(const ResourceUnit *ru); ///< setup for a specific resource unit
+    
+    // ADD THIS LINE:
+    void reinitialize(); 
+    void updateParams(const ResourceUnit *ru);
+    
     void setScriptObj(FireScript *sm) {mFireScript = sm; }
 
     static double cellsize() { return 20.; }

@@ -28,6 +28,7 @@
 #include "seeddispersal.h"
 #include "mapgrid.h"
 #include "grasscover.h"
+#include "microclimate.h"
 
 double Saplings::mRecruitmentVariation = 0.1; // +/- 10%
 double Saplings::mBrowsingPressure = 0.;
@@ -500,13 +501,50 @@ bool Saplings::growSapling(const ResourceUnit *ru, SaplingCell &scell, SaplingTr
 
     double lif_corrected = species->speciesSet()->LRIcorrection(lif_value, rel_height); // correction based on height
 
-    double lr = species->lightResponse(lif_corrected); // species specific light response (LUI, light utilization index)
-
-    rus->calculate(true); // calculate the 3pg module (this is done only once per RU); true: call comes from regeneration
+    double lr = species->lightResponse(lif_corrected);
+    
+    // Calculate the normal annual RU/species response.
+    rus->calculate(true);
+    
+    // Default: existing macroclimate-driven growth.
     double f_env_yr = rus->prod3PG().fEnvYear();
-
-    double delta_h_factor = f_env_yr * lr; // relative growth
-
+    
+    // ---------------------------------------------
+    // Optional microclimate effects on sapling growth
+    // ---------------------------------------------
+    
+    if (Model::settings().microclimateEnabled) {
+      
+      const Microclimate *mc = ru->microClimate();
+      
+      if (mc && mc->settings().sapling_growth_effect) {
+        
+        // The isc parameter is the landscape-wide
+        // index of the 2m sapling/LIF cell.
+        const FloatGrid *lif_grid =
+          GlobalSettings::instance()->model()->grid();
+        
+        // Convert the landscape-wide cell index
+        // into a metric coordinate.
+        const QPointF position =
+          lif_grid->cellCenterPoint(
+              lif_grid->indexOf(isc));
+        
+        // Identify the local 10m microclimate cell.
+        const int mc_index =
+          mc->cellIndex(position);
+        
+        // Retrieve the species-specific local
+        // annual physiological growth modifier.
+        f_env_yr =
+          rus->saplingMicroclimateGrowthModifier(
+              mc_index);
+      }
+    }
+    
+    // Preserve the original light-growth relationship.
+    double delta_h_factor = f_env_yr * lr;
+    
     if (h_pot<0. || delta_h_pot<0. || lif_corrected<0. || lif_corrected>1. || delta_h_factor<0. || delta_h_factor>1. )
         qDebug() << "invalid values in Sapling::growSapling";
 

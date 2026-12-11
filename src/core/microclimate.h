@@ -199,7 +199,7 @@ public:
     MicroclimateCell &cell(int index) { Q_ASSERT(index>=0 && index < 100); return mCells[index]; }
     const MicroclimateCell &constCell(int index) const { Q_ASSERT(index>=0 && index < 100); return mCells[index]; }
     /// get the cell located at a given metric location
-    int cellIndex(const QPointF &coord);
+    int cellIndex(const QPointF &coord) const;
     QPointF cellCoord(int index) const;
 
     // settings struct
@@ -207,6 +207,7 @@ public:
         bool barkbeetle_effect;
         bool decomposition_effect;
         bool establishment_effect;
+        bool sapling_growth_effect;
     };
     const MicroClimateSettings &settings() const { return mSettings; }
     
@@ -214,6 +215,15 @@ public:
         int index,
         int month,
         bool maximum) const;
+    
+    /// Returns whether a 10m microclimate cell is valid.
+    bool isCellValid(int index) const;
+    
+    /// Mean monthly temperature offset of a 10m cell.
+    /// Month is zero-based (0-11).
+    double meanMicroclimateBufferingCell(
+        int index,
+        int month) const;
     
 private:
     void calculateFixedFactors();

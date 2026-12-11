@@ -72,6 +72,10 @@ public slots:
     Returns the burnt area */
     double ignite(double x, double y, double firesize=-1, double windspeed=-1, double winddirection=-1);
     double igniteBurnIn(double x, double y, double length, double max_fire_size, bool simulate=false);
+    
+    // ADD THIS LINE:
+    void reinitialize(); 
+    
     bool gridToFile(QString grid_type, QString file_name); ///< create a "ESRI-grid" text file 'grid_type' is one of a fixed list of names, 'file_name' the ouptut file location
     /// returns a ScriptGrid with the requested type
     QJSValue grid(QString type);

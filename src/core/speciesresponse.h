@@ -32,6 +32,7 @@ public:
     /// calculate the species specific environmental response values for the resource unit.
     /// this function called before the 3pg production.
     void calculate(); ///< calculate responses for current year
+    double calculateSaplingMicroclimateResponse(int microclimate_index) const;
     void clear(); ///< set all responses to 0
     // access components
     const Species *species() const { return mSpecies; }

@@ -14,7 +14,7 @@
 #include <algorithm>
 #include <QTextStream>
 
-Microclimate::MicroClimateSettings Microclimate::mSettings = {true, true, true};
+Microclimate::MicroClimateSettings Microclimate::mSettings = {true, true, true, false};
 
 
 Microclimate::Microclimate(const ResourceUnit *ru)
@@ -26,6 +26,7 @@ Microclimate::Microclimate(const ResourceUnit *ru)
     mSettings.barkbeetle_effect = GlobalSettings::instance()->settings().valueBool("model.climate.microclimate.barkbeetle");
     mSettings.decomposition_effect = GlobalSettings::instance()->settings().valueBool("model.climate.microclimate.decomposition");
     mSettings.establishment_effect = GlobalSettings::instance()->settings().valueBool("model.climate.microclimate.establishment");
+    mSettings.sapling_growth_effect = GlobalSettings::instance()->settings().valueBool("model.climate.microclimate.saplingGrowth", false);
     
     mPNWCells = nullptr;
     
@@ -492,7 +493,7 @@ double Microclimate::meanMicroclimateBufferingRU(int month) const
 
 
 
-int Microclimate::cellIndex(const QPointF &coord)
+int Microclimate::cellIndex(const QPointF &coord) const
 {
     // convert to index
     QPointF local = coord - mRU->boundingBox().topLeft();
@@ -1158,6 +1159,51 @@ double Microclimate::cellMicroclimateBuffering(
       mPNWCells[index], season, month)
     : minimumMicroclimateBufferingPNW(
         mPNWCells[index], season, month);
+}
+
+bool Microclimate::isCellValid(int index) const
+{
+  const int nCells = cHeightPerRU * cHeightPerRU;
+  
+  if (index < 0 || index >= nCells)
+    return false;
+  
+  if (!mIsSetup)
+    return false;
+  
+  if (Model::settings().microclimatePNW) {
+    return mPNWCells != nullptr &&
+      mPNWCells[index].valid;
+  }
+  
+  return mCells != nullptr &&
+    mCells[index].valid();
+}
+
+double Microclimate::meanMicroclimateBufferingCell(
+    int index,
+    int month) const
+{
+  Q_ASSERT(month >= 0 && month < 12);
+  
+  if (!isCellValid(index))
+    return 0.;
+  
+  const double offset_min =
+    cellMicroclimateBuffering(index, month, false);
+  
+  const double offset_max =
+    cellMicroclimateBuffering(index, month, true);
+  
+  const double offset_mean =
+    (offset_min + offset_max) / 2.;
+  
+  if (!std::isfinite(offset_mean)) {
+    throw IException(
+        "Nonfinite microclimate mean temperature offset.");
+  }
+  
+  return offset_mean;
 }
 
 void Microclimate::exportPredictorsPNW(QTextStream &out, int month) const

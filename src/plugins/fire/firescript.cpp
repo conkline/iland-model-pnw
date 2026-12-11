@@ -155,3 +155,9 @@ int FireScript::id() const
     if (!mFire) return -1;
     return mFire->fireId();
 }
+
+void FireScript::reinitialize() {
+  if (mFire) {
+    mFire->reinitialize();
+  }
+}

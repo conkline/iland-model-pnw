@@ -33,7 +33,6 @@
     - nitrogen: based on the amount of available nitrogen (yearly)
 */
 #include "speciesresponse.h"
-
 #include "resourceunit.h"
 #include "species.h"
 #include "resourceunitspecies.h"
@@ -41,6 +40,8 @@
 #include "model.h"
 #include "watercycle.h"
 #include "debugtimer.h"
+#include "microclimate.h"
+#include <cmath>
 
 SpeciesResponse::SpeciesResponse()
 {
@@ -149,4 +150,161 @@ void SpeciesResponse::calculate()
 
 }
 
-
+double SpeciesResponse::calculateSaplingMicroclimateResponse(
+    int microclimate_index) const
+{
+  const Microclimate *mc = mRu->microClimate();
+  
+  if (!mc || !mc->isCellValid(microclimate_index)) {
+    throw IException(
+        "Invalid microclimate cell in sapling growth.");
+  }
+  
+  const Climate *climate = mRu->climate();
+  const WaterCycle *water = mRu->waterCycle();
+  
+  // ---------------------------------------------
+  // 1. Retrieve the 12 monthly temperature offsets
+  // ---------------------------------------------
+  
+  double monthly_offset[12] = {};
+  
+  for (int m = 0; m < 12; ++m) {
+    monthly_offset[m] =
+      mc->meanMicroclimateBufferingCell(
+          microclimate_index, m);
+  }
+  
+  // ---------------------------------------------
+  // 2. Retrieve the existing vegetation period
+  // ---------------------------------------------
+  
+  const Phenology &pheno =
+    climate->phenology(
+        mSpecies->phenologyClass());
+  
+  const int veg_begin =
+    pheno.vegetationPeriodStart();
+  
+  const int veg_end =
+    pheno.vegetationPeriodEnd();
+  
+  // ---------------------------------------------
+  // 3. Initialize the delayed temperature offset
+  // ---------------------------------------------
+  
+  const double tau =
+    Model::settings().temperatureTau;
+  
+  if (!std::isfinite(tau) || tau <= 0.) {
+    throw IException(
+        "Invalid temperatureTau in sapling growth.");
+  }
+  
+  double delayed_offset = monthly_offset[0];
+  
+  // Monthly sum of utilizable radiation.
+  double micro_utilizable_rad[12] = {};
+  
+  // ---------------------------------------------
+  // 4. Calculate daily physiological responses
+  // ---------------------------------------------
+  
+  int doy = 0;
+  
+  for (const ClimateDay *day = climate->begin();
+       day != climate->end();
+       ++day, ++doy) {
+    
+    const int month = day->month - 1;
+    
+    // Apply the existing iLand temperature delay
+    // formulation to the local microclimate offset.
+    delayed_offset +=
+      (monthly_offset[month] - delayed_offset)
+      / tau;
+    
+    const double micro_temp_delayed =
+    day->temp_delayed + delayed_offset;
+    
+    // No usable radiation outside the species'
+    // vegetation period.
+    if (doy < veg_begin || doy > veg_end)
+      continue;
+    
+    // Existing macroclimate-driven responses.
+    const double water_resp =
+      mSpecies->soilwaterResponse(
+          water->psi_kPa(doy));
+    
+    const double vpd_resp =
+      mSpecies->vpdResponse(day->vpd);
+    
+    // NEW: microclimate-driven temperature response.
+    const double temp_resp =
+      mSpecies->temperatureResponse(
+          micro_temp_delayed);
+    
+    // Preserve the existing limiting-factor approach.
+    const double min_resp =
+      qMin(qMin(vpd_resp, temp_resp), water_resp);
+    
+    micro_utilizable_rad[month] +=
+      day->radiation * min_resp;
+  }
+  
+  // ---------------------------------------------
+  // 5. Calculate annual physiological production
+  // ---------------------------------------------
+  
+  const double epsilon_0 =
+    Model::settings().epsilon;
+  
+  double f_sum = 0.;
+  
+  for (int m = 0; m < 12; ++m) {
+    
+    // Reuse the previously calculated nitrogen
+    // and monthly CO2 responses.
+    const double epsilon_eff =
+      epsilon_0 *
+      mNitrogenResponse *
+      mCO2Response[m];
+    
+    f_sum +=
+      micro_utilizable_rad[m] * epsilon_eff;
+  }
+  
+  // ---------------------------------------------
+  // 6. Calculate the environmental growth modifier
+  // ---------------------------------------------
+  
+  const double perf_factor =
+    mSpecies->saplingGrowthParameters()
+    .referenceRatio;
+    
+    const double denominator =
+    epsilon_0 *
+    mTotalRadiation *
+    perf_factor;
+    
+    if (!std::isfinite(denominator) ||
+        denominator <= 0.) {
+      
+      throw IException(
+          "Invalid denominator for sapling "
+          "microclimate growth response.");
+    }
+    
+    const double f_env_micro =
+      f_sum / denominator;
+    
+    if (!std::isfinite(f_env_micro)) {
+      throw IException(
+          "Nonfinite sapling microclimate "
+          "growth response.");
+    }
+    
+    // The environmental modifier remains between 0 and 1.
+    return qBound(0., f_env_micro, 1.);
+}

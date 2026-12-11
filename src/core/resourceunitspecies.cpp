@@ -26,6 +26,7 @@
 #include "model.h"
 #include "watercycle.h"
 #include "debugtimer.h"
+#include "microclimate.h"
 
 /** @class ResourceUnitSpecies
   @ingroup core
@@ -58,6 +59,8 @@ void ResourceUnitSpecies::setup(Species *species, ResourceUnit *ru)
 
     mRemovedGrowth = 0.;
     mLastYear = -1;
+    mSaplingMicroclimateYear = -1;
+    mSaplingMicroclimateModifiers.clear();
 
     DBGMODE( if(mSpecies->index()>1000 || mSpecies->index()<0)
              qDebug() << "suspicious species?? in RUS::setup()";
@@ -93,6 +96,87 @@ void ResourceUnitSpecies::calculate(const bool fromEstablishment)
     }
 }
 
+double ResourceUnitSpecies::saplingMicroclimateGrowthModifier(
+    int microclimate_index)
+{
+  // Ensure the normal annual species response,
+  // water cycle and 3PG calculations are available.
+  calculate(true);
+  
+  const double macro_f_env =
+    m3PG.fEnvYear();
+  
+  // ---------------------------------------------
+  // 1. Check whether the new process is enabled
+  // ---------------------------------------------
+  
+  if (!Model::settings().microclimateEnabled)
+    return macro_f_env;
+  
+  const Microclimate *mc = mRU->microClimate();
+  
+  if (!mc || !mc->settings().sapling_growth_effect)
+    return macro_f_env;
+  
+  // ---------------------------------------------
+  // 2. Validate the microclimate cell
+  // ---------------------------------------------
+  
+  const int nCells =
+    cHeightPerRU * cHeightPerRU;
+  
+  if (microclimate_index < 0 ||
+      microclimate_index >= nCells) {
+    
+    throw IException(
+        "Invalid microclimate index in "
+        "sapling growth.");
+  }
+  
+  // Use the original macroclimate modifier
+  // for cells without valid microclimate data.
+  if (!mc->isCellValid(microclimate_index))
+    return macro_f_env;
+  
+  // ---------------------------------------------
+  // 3. Reset the cache at the start of a new year
+  // ---------------------------------------------
+  
+  const int current_year =
+    GlobalSettings::instance()->currentYear();
+  
+  if (mSaplingMicroclimateYear != current_year ||
+      mSaplingMicroclimateModifiers.size() != nCells) {
+    
+    // -1 indicates that a cell has not yet
+    // been calculated in the current year.
+    mSaplingMicroclimateModifiers.fill(
+      -1., nCells);
+    
+    mSaplingMicroclimateYear = current_year;
+  }
+  
+  // ---------------------------------------------
+  // 4. Calculate the response only when necessary
+  // ---------------------------------------------
+  
+  double &cached_response =
+    mSaplingMicroclimateModifiers[
+  microclimate_index];
+  
+  if (cached_response < 0.) {
+    
+    cached_response =
+      mResponse.calculateSaplingMicroclimateResponse(
+        microclimate_index);
+  }
+  
+  // ---------------------------------------------
+  // 5. Return the local environmental modifier
+  // ---------------------------------------------
+  
+  return cached_response;
+}
 
 void ResourceUnitSpecies::updateGWL()
 {

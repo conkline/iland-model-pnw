@@ -26,9 +26,9 @@
 #include "saplings.h"
 #include "grid.h"
 #include "snag.h"
+#include <QVector>
 class Species;
 class ResourceUnit;
-
 
 class ResourceUnitSpecies
 {
@@ -65,6 +65,10 @@ public:
     double leafAreaIndexSaplings() const;
     // action
     void calculate(const bool fromEstablishment=false); ///< calculate response for species, calculate actual 3PG production
+    /// Return the annual microclimate-driven sapling
+    /// growth modifier for a local 10m cell.
+    /// Calculate and cache the value if needed.
+    double saplingMicroclimateGrowthModifier(int microclimate_index);
 
 private:
     ResourceUnitSpecies(const ResourceUnitSpecies &); // no copy
@@ -80,6 +84,11 @@ private:
     Species *mSpecies; ///< link to speices
     ResourceUnit *mRU; ///< link to resource unit
     int mLastYear;
+    // Cached annual sapling growth modifiers for
+    // the 100 microclimate cells within this RU.
+    QVector<double> mSaplingMicroclimateModifiers;
+    // Simulation year associated with cached values.
+    int mSaplingMicroclimateYear = -1;
 };
 
 #endif // RESSOURCEUNITSPECIES_H

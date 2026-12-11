@@ -70,6 +70,21 @@ void FireRUData::setup(const ResourceUnit *ru)
 
 }
 
+void FireRUData::updateParams(const ResourceUnit *ru)
+{
+  mRU = ru;
+  // data items loaded here are provided per resource unit
+  XmlHelper xml(GlobalSettings::instance()->settings().node("modules.fire"));
+  mFireReturnInterval =  xml.valueDouble(".fireReturnInterval", 100); 
+  mFireExtinctionProb = xml.valueDouble(".fireExtinctionProbability", 0.);
+  if (mAverageFireSize * mFireReturnInterval == 0.)
+    throw IException("Fire-setup: invalid values for 'averageFireSize' or 'fireReturnInterval' (values must not be 0).");
+  double p_base = 1. / mFireReturnInterval;
+  // calculate the base ignition probabiility for a cell (eg 20x20m)
+  mBaseIgnitionProb = p_base * FireModule::cellsize()*FireModule::cellsize() / mAverageFireSize;
+  
+}
+
 //*********************************************************************************
 //****************************************** FireLayers ***************************
 //*********************************************************************************
@@ -118,7 +133,12 @@ const QVector<LayeredGridBase::LayerElement> &FireLayers::names()
 //****************************************** FireModule ***************************
 //*********************************************************************************
 
-
+void FireModule::reinitialize() {
+  // Iterate through all active resource units in the model
+  for (ResourceUnit *ru : GlobalSettings::instance()->model()->ruList()) {
+    updateParams(ru); // This calls FireRUData::setup(ru) to re-read XML settings
+  }
+}
 
 FireModule::FireModule()
 {
@@ -206,6 +226,14 @@ void FireModule::setup(const ResourceUnit *ru)
         throw IException("FireModule: grid not properly setup!");
     FireRUData &fire_data = data(ru);
     fire_data.setup(ru);
+}
+
+void FireModule::updateParams(const ResourceUnit *ru)
+{
+  if (mRUGrid.isEmpty())
+    throw IException("FireModule: grid not properly setup!");
+  FireRUData &fire_data = data(ru);
+  fire_data.updateParams(ru);
 }
 
 /** yearBegin is called at the beginnig of every year.
