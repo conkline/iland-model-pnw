@@ -99,6 +99,9 @@ private:
     double mKBDIref; ///< reference value for KBDI drought index
     double mRefMgmt; ///< r_mgmt (fire suppression value)
     double mRefLand; ///< fixed multiplier for the fire spread probabilites (e.g. for riparian land) [0..1], default 1
+    // Topo-climatic fire refugia
+    double mRefugiaPotential; ///< RU-specific refugia potential R [0..1]
+    double mRefugiaModifier;  ///< Effective fuel multiplier M [0..1]
     double mRefAnnualPrecipitation; ///< mean annual precipitation (mm)
     double mFireReturnInterval; ///< mean fire return interval (yrs)
     double mAverageFireSize; ///< mean average fire size (m2)
@@ -215,6 +218,11 @@ private:
     double mCurrentWindDirection;
     double mPrescribedFiresize; // fire size from javascript
     double mMinimumFuel; ///< minimum fuel for fire (kg biomass/ha)
+    // Topo-climatic fire refugia configuration
+    bool mRefugiaEnabled;
+    bool mRefugiaAffectSpread;
+    bool mRefugiaAffectSeverity;
+    double mRefugiaAlpha; ///< Maximum proportional reduction in effective fuel
     // fuel parameters
     double mFuelkFC1; ///< params (Schumacher 2006) to calculate amount of fuel
     double mFuelkFC2;

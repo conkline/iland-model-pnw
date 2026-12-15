@@ -35,6 +35,7 @@
 #include "species.h"
 #include "3rdparty/SimpleRNG.h"
 #include "debugtimer.h"
+#include <cmath>
 
 /** @defgroup firemodule iLand firemodule
   The fire module is a disturbance module within the iLand framework.
@@ -55,6 +56,10 @@ void FireRUData::setup(const ResourceUnit *ru)
     mKBDIref = xml.valueDouble(".KBDIref", 0.3);
     mRefMgmt = xml.valueDouble(".rFireSuppression", 1.);
     mRefLand = xml.valueDouble(".rLand", 1.);
+    // RU-specific topo-climatic refugia potential
+    mRefugiaPotential = xml.valueDouble(".refugiaPotential", 0.0);
+    // Initialize refugia modifier to neutral value
+    mRefugiaModifier = 1.0;
     mRefAnnualPrecipitation = xml.valueDouble(".meanAnnualPrecipitation", -1);
     mAverageFireSize = xml.valueDouble(".averageFireSize", 10000.);
     mMinFireSize = xml.valueDouble(".minFireSize", 0.);
@@ -90,6 +95,8 @@ double FireLayers::value(const FireRUData &data, const int param_index) const
     case 9: return data.fireRUStats.year_last_fire; // year of the last fire event on a cell
     case 10: { double moss, ff, dwd;   // total fuel that would burn in a fire (current climatic conditions)
                return mFireModule->calcCombustibleFuel(data, moss, ff, dwd); }
+    case 11: return data.mRefugiaPotential;
+    case 12: return data.mRefugiaModifier;
     default: throw IException(QString("invalid variable index for FireData: %1").arg(param_index));
     }
 }
@@ -108,7 +115,9 @@ const QVector<LayeredGridBase::LayerElement> &FireLayers::names()
                 << LayeredGridBase::LayerElement(QStringLiteral("fuel"), QStringLiteral("burned fuel (forest floor + dwd + moss) kg/ha"), GridViewRainbow)
                 << LayeredGridBase::LayerElement(QStringLiteral("nFire"), QStringLiteral("cumulative count of fires"), GridViewRainbow)
                 << LayeredGridBase::LayerElement(QStringLiteral("lastFireYear"), QStringLiteral("sim. year of last burn"), GridViewRainbow)
-                << LayeredGridBase::LayerElement(QStringLiteral("combustibleFuel"), QStringLiteral("available combustible fuel (current KBDI, forest floor + dwd + moss) kg/ha"), GridViewRainbow);
+                << LayeredGridBase::LayerElement(QStringLiteral("combustibleFuel"), QStringLiteral("available combustible fuel (current KBDI, forest floor + dwd + moss) kg/ha"), GridViewRainbow)
+                << LayeredGridBase::LayerElement(QStringLiteral("refugiaPotential"), QStringLiteral("Topo-climatic fire refugia potential (0-1)"), GridViewRainbow)
+                << LayeredGridBase::LayerElement(QStringLiteral("refugiaModifier"), QStringLiteral("Topo-climatic refugia effective fuel multiplier (0-1)"), GridViewRainbow);
 
     return mNames;
 
@@ -158,6 +167,24 @@ void FireModule::setup()
     mWindDirection = xml.valueDouble(".wind.direction", 270.); // defaults to "west"
     mMinimumFuel = xml.valueDouble(".minimumFuel", 0.05); // minimum fuel in kgBM/m2
     mMinimumFuel = mMinimumFuel * 10000.; // convert to kgBM/ha
+    
+    // Topo-climatic fire refugia configuration
+    mRefugiaEnabled = xml.valueBool(".refugiaEnabled", false);
+    mRefugiaAffectSpread = xml.valueBool(".refugiaAffectSpread", false);
+    mRefugiaAffectSeverity = xml.valueBool(".refugiaAffectSeverity", false);
+    mRefugiaAlpha = xml.valueDouble(".refugiaAlpha", 0.0);
+    
+    // Validate global refugia tuning parameter
+    if (mRefugiaEnabled && (!std::isfinite(mRefugiaAlpha) || mRefugiaAlpha < 0.0 || mRefugiaAlpha > 1.0)) {
+      throw IException("FireModule: refugiaAlpha must be between 0 and 1.");
+    }
+    
+    // Optional initialization diagnostics
+    if (mRefugiaEnabled) {qDebug() << "FireModule: topo-climatic refugia enabled."
+               << "Alpha:" << mRefugiaAlpha
+               << "Affect spread:" << mRefugiaAffectSpread
+               << "Affect severity:" << mRefugiaAffectSeverity;
+    }
 
     mOnlyFireSimulation = xml.valueBool(".onlySimulation", false);
 
@@ -206,6 +233,27 @@ void FireModule::setup(const ResourceUnit *ru)
         throw IException("FireModule: grid not properly setup!");
     FireRUData &fire_data = data(ru);
     fire_data.setup(ru);
+    
+    // Default: no refugia modification
+    fire_data.mRefugiaModifier = 1.0;
+    
+    // Calculate RU-specific refugia modifier
+    if (mRefugiaEnabled) {
+      
+      const double R = fire_data.mRefugiaPotential;
+      
+      // Validate RU-specific refugia potential
+      if (!std::isfinite(R) || R < 0.0 || R > 1.0) {
+        throw IException(
+          QString("FireModule: invalid refugiaPotential (%1) for resource unit index %2. Expected a value between 0 and 1.")
+        .arg(R)
+        .arg(ru->index()));
+      }
+      
+      // M = 1 - alpha * R
+      fire_data.mRefugiaModifier = 1.0 - mRefugiaAlpha * R;
+    }
+    
 }
 
 /** yearBegin is called at the beginnig of every year.
@@ -886,10 +934,20 @@ bool FireModule::burnPixel(const QPoint &pos, FireRUData &ru_data)
     // (1) calculate fuel
     double fuel_moss,fuel_ff, fuel_dwd;
     double fuel = calcCombustibleFuel(ru_data, fuel_moss, fuel_ff, fuel_dwd); // kg BM/ha
+    
+    // Topo-climatic refugia: calculate effective fuel
+    // Original fuel and fuel components remain unchanged.
+    double effectiveFuel = fuel;
+    
+    if (mRefugiaEnabled) {effectiveFuel *= ru_data.mRefugiaModifier;}
+    
+    // Select fuel independently for spread and severity
+    const double fuelSpread = (mRefugiaEnabled && mRefugiaAffectSpread) ? effectiveFuel: fuel;
+    const double fuelSeverity = (mRefugiaEnabled && mRefugiaAffectSeverity) ? effectiveFuel: fuel;
 
     // if fuel level is below 0.05kg BM/m2 (=500kg/ha), then no burning happens!
     // note that it is not necessary that trees are on the pixel, as long as there is enough fuel on the ground.
-    if (fuel < mMinimumFuel)
+    if (fuelSpread < mMinimumFuel)
         return false;
 
     const double cell_fraction = cellsize()*cellsize() / cRUArea;
@@ -925,9 +983,8 @@ bool FireModule::burnPixel(const QPoint &pos, FireRUData &ru_data)
     if (avg_dbh > dbh_trehshold)
         avg_dbh = dbh_trehshold;
 
-    double crown_kill_fraction = (kck1+kck2*avg_dbh)*fuel/1000.; // fuel: to t/ha
+    double crown_kill_fraction = (kck1+kck2*avg_dbh)*fuelSeverity/1000.; // fuel: to t/ha
     crown_kill_fraction = limit(crown_kill_fraction, 0., 1.); // limit to 0..1
-
 
     // (3) derive mortality of single trees
     double p_mort;
