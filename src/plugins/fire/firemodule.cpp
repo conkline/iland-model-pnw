@@ -955,7 +955,10 @@ bool FireModule::burnPixel(const QPoint &pos, FireRUData &ru_data)
 
     double crown_kill_fraction = (kck1+kck2*avg_dbh)*fuel/1000.; // fuel: to t/ha
     crown_kill_fraction = limit(crown_kill_fraction, 0., 1.); // limit to 0..1
-
+    
+    // TEMPORARY TESTING
+    if (crown_kill_fraction >= 0.95)
+      crown_kill_fraction = 1.;
 
     // (3) derive mortality of single trees
     double p_mort;
